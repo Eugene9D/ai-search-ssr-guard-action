@@ -1,0 +1,46 @@
+name: AI Search Crawler & Non-JS SSR Guard
+description: Catch robots.txt blocks and empty CSR shells hiding pages from OAI-SearchBot, PerplexityBot, and Claude-SearchBot.
+author: Play Rockets LLC
+branding:
+  icon: search
+  color: blue
+inputs:
+  urls:
+    description: Newline or space separated http(s) URLs to check (production pages or PR preview deployments).
+    required: true
+  require-jsonld:
+    description: Fail a URL that has zero application/ld+json blocks in its raw HTML (true or false).
+    required: false
+    default: "false"
+  fail-on-regression:
+    description: Fail the step when any URL gets a FAIL verdict (true or false). Set false for advisory-only runs.
+    required: false
+    default: "true"
+  timeout-seconds:
+    description: Per-request timeout in seconds for robots.txt and page fetches (1 to 120).
+    required: false
+    default: "15"
+outputs:
+  verdict:
+    description: PASS or FAIL across all URLs.
+    value: ${{ steps.guard.outputs.verdict }}
+  score:
+    description: Average score from 0 to 100 across all URLs.
+    value: ${{ steps.guard.outputs.score }}
+  report-json:
+    description: Full machine-readable report as compact JSON (per-URL bot matrix, page facts, errors and tips).
+    value: ${{ steps.guard.outputs.report-json }}
+runs:
+  using: composite
+  steps:
+    - id: guard
+      shell: bash
+      env:
+        SSR_GUARD_URLS: ${{ inputs.urls }}
+        SSR_GUARD_REQUIRE_JSONLD: ${{ inputs.require-jsonld }}
+        SSR_GUARD_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        SSR_GUARD_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+        SSR_GUARD_REPORT_FILE: ${{ runner.temp }}/ai-search-ssr-guard-report.json
+      run: |
+        PY="$(command -v python3 || command -v python)"
+        "$PY" "$GITHUB_ACTION_PATH/ssr_guard.py"

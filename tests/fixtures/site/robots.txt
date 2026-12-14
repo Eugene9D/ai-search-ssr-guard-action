@@ -1,0 +1,8 @@
+# Self-test site: training opt-out only, AI search bots stay allowed.
+User-agent: GPTBot
+User-agent: CCBot
+Disallow: /
+
+User-agent: *
+Allow: /
+Disallow: /admin/

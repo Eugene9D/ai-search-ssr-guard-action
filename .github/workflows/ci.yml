@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install --upgrade pip pytest
+      - run: python -m pytest -q tests/test_ssr_guard.py
+
+  action-self-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Serve the fixture site without JavaScript
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory tests/fixtures/site &
+          for i in $(seq 1 20); do curl -sf http://127.0.0.1:8765/robots.txt >/dev/null && break; sleep 0.5; done
+
+      - name: Server-rendered page must PASS
+        id: good
+        uses: ./
+        with:
+          urls: http://127.0.0.1:8765/good.html
+          require-jsonld: "true"
+
+      - name: Empty CSR shell must FAIL (advisory run)
+        id: shell
+        uses: ./
+        with:
+          urls: |
+            http://127.0.0.1:8765/shell.html
+          fail-on-regression: "false"
+
+      - name: Assert outputs
+        env:
+          GOOD_VERDICT: ${{ steps.good.outputs.verdict }}
+          GOOD_SCORE: ${{ steps.good.outputs.score }}
+          SHELL_VERDICT: ${{ steps.shell.outputs.verdict }}
+          SHELL_FIRST_ERROR: ${{ fromJSON(steps.shell.outputs.report-json).results[0].errors[0].code }}
+          TRAINING_BLOCKED: ${{ join(fromJSON(steps.good.outputs.report-json).results[0].blocked_training_bots, ',') }}
+        run: |
+          set -eu
+          echo "good=$GOOD_VERDICT/$GOOD_SCORE shell=$SHELL_VERDICT first_error=$SHELL_FIRST_ERROR training_blocked=$TRAINING_BLOCKED"
+          test "$GOOD_VERDICT" = "PASS"
+          test "$GOOD_SCORE" = "100"
+          test "$SHELL_VERDICT" = "FAIL"
+          test "$SHELL_FIRST_ERROR" = "CSR_SHELL"
+          test "$TRAINING_BLOCKED" = "GPTBot,CCBot"
+          grep -q "| URL | Crawler Access | Visible Non-JS Words |" "$GITHUB_STEP_SUMMARY"
+
+      - name: A failing gate must fail the step
+        id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          urls: http://127.0.0.1:8765/shell.html
+
+      - name: Assert the gate failed
+        env:
+          OUTCOME: ${{ steps.gate.outcome }}
+        run: test "$OUTCOME" = "failure"
